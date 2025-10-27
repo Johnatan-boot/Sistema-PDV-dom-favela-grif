@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>PDV Simples — Protótipo</title>
+<style>
+  :root{--bg:#f7f7f7;--card:#fff;--accent:#6b4a3a;--muted:#666}
+  body{font-family:Inter,system-ui,Arial;background:var(--bg);margin:0;padding:20px;color:#222}
+  .wrap{max-width:1100px;margin:0 auto;display:grid;grid-template-columns:1fr 420px;gap:18px}
+  .card{background:var(--card);border-radius:10px;padding:14px;box-shadow:0 6px 18px rgba(0,0,0,.06)}
+  h1{margin:0 0 10px;font-size:20px}
+  .products{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+  .prod{border:1px solid #eee;padding:10px;border-radius:8px}
+  label{display:block;margin:6px 0 3px;font-size:13px}
+  select,input[type=number]{width:100%;padding:8px;border-radius:6px;border:1px solid #ddd}
+  button{background:var(--accent);color:#fff;border:none;padding:8px 10px;border-radius:8px;cursor:pointer}
+  .small{font-size:13px;color:var(--muted)}
+  .cart-list{max-height:320px;overflow:auto;margin-bottom:10px}
+  .row{display:flex;justify-content:space-between;align-items:center;margin:6px 0}
+  table{width:100%;border-collapse:collapse}
+  th,td{padding:6px;border-bottom:1px solid #f0f0f0;text-align:left;font-size:13px}
+  .report{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+  .muted{color:var(--muted);font-size:13px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div>
+    <div class="card">
+      <h1>PDV — Frente de Caixa (Protótipo)</h1>
+      <div class="small muted">Caixa: <span id="caixa-status">Fechado</span> — Saldo: R$ <span id="caixa-saldo">0.00</span></div>
+      <div style="margin-top:10px">
+        <button id="abrirCaixaBtn">Abrir Caixa (R$100.00)</button>
+        <button id="fecharCaixaBtn" style="margin-left:8px">Fechar Caixa</button>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h2 style="font-size:16px">Produtos</h2>
+      <div class="products" id="products"></div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h2 style="font-size:16px">Carrinho</h2>
+      <div class="cart-list" id="cartList"></div>
+      <div class="row">
+        <div>Total:</div>
+        <div>R$ <span id="cartTotal">0.00</span></div>
+      </div>
+      <div style="margin-top:8px">
+        <button id="checkoutBtn">Finalizar Venda (Checkout)</button>
+        <button id="cancelCartBtn" style="margin-left:8px;background:#aaa">Cancelar</button>
+      </div>
+    </div>
+  </div>
+
+  <div>
+    <div class="card">
+      <h2 style="font-size:16px">Financeiro / Movimentações</h2>
+      <div style="margin-bottom:8px">
+        <label>Registrar Entrada / Saída</label>
+        <select id="movType"><option value="entrada">Entrada</option><option value="saida">Saída</option></select>
+        <input id="movValue" type="number" step="0.01" placeholder="Valor (R$)" style="margin-top:6px"/>
+        <button id="regMovBtn" style="margin-top:6px">Registrar</button>
+      </div>
+      <div class="muted">Movimentações:</div>
+      <div id="movList" style="max-height:180px;overflow:auto;margin-top:6px"></div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h2 style="font-size:16px">Relatórios Básicos</h2>
+      <div class="report" id="reports">
+        <div class="card" style="padding:8px">
+          <strong>Mais vendidos</strong>
+          <div id="topSellers" class="muted" style="margin-top:8px"></div>
+        </div>
+        <div class="card" style="padding:8px">
+          <strong>Giro de estoque (simples)</strong>
+          <div id="turnover" class="muted" style="margin-top:8px"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:12px">
+      <h2 style="font-size:16px">Notas / Integração</h2>
+      <div class="muted">Hooks prontos:</div>
+      <ul>
+        <li class="small">Pagamento: função <code>processPayment(cart, total)</code> — implementado como placeholder.</li>
+        <li class="small">Emissão NF-e/NFC-e: função <code>emitNFCe(sale)</code> — faça a chamada ao seu provedor REST no backend.</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<script>
+/* --------------------------
+  DADOS INICIAIS: estoque com "grade" (tamanho + cor)
+---------------------------*/
+const products = [
+  { id: "p01", name: "Camiseta Básica", price: 49.9,
+    stock: { "P|Branco": 10, "M|Branco": 8, "G|Branco": 4, "P|Preto": 6, "M|Preto": 2 }
+  },
+  { id: "p02", name: "Calça Jeans", price: 129.0,
+    stock: { "38|Azul": 5, "40|Azul": 8, "42|Azul": 3, "40|Preta": 2 }
+  },
+  { id: "p03", name: "Tênis Casual", price: 199.9,
+    stock: { "39|Branco": 2, "40|Branco": 4, "41|Branco": 3, "40|Preto": 1 }
+  }
+];
+
+let caixa = { aberto:false, saldo:0 };
+let cart = [];
+let sales = []; // histórico simples
+let movs = [];
+
+/* ---------- UI render ---------- */
+const el = id => document.getElementById(id);
+function money(v){ return Number(v).toFixed(2) }
+
+function renderProducts(){
+  const wrap = el('products'); wrap.innerHTML = '';
+  for(const p of products){
+    const box = document.createElement('div'); box.className='prod';
+    box.innerHTML = `<strong>${p.name}</strong><div class="small">R$ ${money(p.price)}</div>`;
+    // grade select
+    const sel = document.createElement('select');
+    const opts = Object.keys(p.stock);
+    for(const o of opts) sel.appendChild(new Option(o + ' — qtd: ' + p.stock[o], o));
+    box.appendChild(document.createElement('br'));
+    box.appendChild(sel);
+    const qty = document.createElement('input'); qty.type='number'; qty.min=1; qty.value=1; qty.style.marginTop='6px';
+    box.appendChild(qty);
+    const btn = document.createElement('button'); btn.textContent='Adicionar';
+    btn.style.marginTop='6px';
+    btn.onclick = ()=>{
+      const grade = sel.value; const q = Number(qty.value)||1;
+      const available = p.stock[grade]||0;
+      if(q>available){ alert('Estoque insuficiente: ' + available); return; }
+      addToCart({ productId:p.id, name:p.name, grade, price:p.price, qty:q });
+    };
+    box.appendChild(btn);
+    wrap.appendChild(box);
+  }
+}
+
+function addToCart(item){
+  // reduzir estoque local (provisório, até venda confirmada)
+  const p = products.find(x=>x.id===item.productId);
+  p.stock[item.grade] -= item.qty;
+  // merge same item+grade
+  const existing = cart.find(c=>c.productId===item.productId && c.grade===item.grade);
+  if(existing) existing.qty += item.qty; else cart.push(item);
+  renderCart(); renderProducts(); renderReports();
+}
+
+function renderCart(){
+  const wrap = el('cartList'); wrap.innerHTML='';
+  if(cart.length===0) wrap.innerHTML='<div class="muted">Carrinho vazio</div>';
+  let total=0;
+  cart.forEach((c, idx)=>{
+    const row = document.createElement('div');
+    row.className='row';
+    row.innerHTML = `<div>${c.name} <small class="small">(${c.grade}) x${c.qty}</small></div>
+                     <div>R$ ${money(c.price * c.qty)} <button style="margin-left:8px" data-i="${idx}">X</button></div>`;
+    row.querySelector('button').onclick = (e)=>{
+      const i = +e.target.dataset.i;
+      // devolver estoque
+      const prod = products.find(p=>p.id===cart[i].productId);
+      prod.stock[ cart[i].grade ] += cart[i].qty;
+      cart.splice(i,1); renderCart(); renderProducts(); renderReports();
+    }
+    wrap.appendChild(row);
+    total += c.price * c.qty;
+  });
+  el('cartTotal').textContent = money(total);
+}
+
+function renderReports(){
+  // top sellers (simple)
+  const counts = {};
+  for(const s of sales){
+    for(const it of s.items){ counts[it.productId] = (counts[it.productId]||0) + it.qty }
+  }
+  const sorted = Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0,5);
+  el('topSellers').innerHTML = sorted.length? sorted.map(([id,q])=>{
+    const p = products.find(x=>x.id===id); return `${p.name} — ${q} vend.` }).join('<br>') : 'Nenhuma venda ainda';
+  // giro estoque (simples): itens vendidos / total estoque atual
+  const soldTotal = Object.values(counts).reduce((a,b)=>a+b,0);
+  const stockTotal = products.reduce((a,p)=> a + Object.values(p.stock).reduce((s,v)=>s+v,0),0);
+  el('turnover').textContent = `Vendidos: ${soldTotal} / Em Estoque: ${stockTotal}`;
+}
+
+/* ---------- Caixa ---------- */
+el('abrirCaixaBtn').onclick = ()=>{
+  if(caixa.aberto) return alert('Caixa já está aberto');
+  caixa.aberto = true; caixa.saldo += 100.00; // exemplo entrada inicial
+  caixa.saldo = Number(caixa.saldo.toFixed(2));
+  el('caixa-status').textContent = 'Aberto'; el('caixa-saldo').textContent = money(caixa.saldo);
+  movs.push({type:'abertura', value:100, date:new Date().toLocaleString()}); renderMovs();
+};
+el('fecharCaixaBtn').onclick = ()=>{
+  if(!caixa.aberto) return alert('Caixa já está fechado');
+  caixa.aberto = false; el('caixa-status').textContent = 'Fechado'; renderMovs();
+  alert('Caixa fechado. Saldo final: R$ ' + money(caixa.saldo));
+};
+
+/* registrar entrada/saída */
+el('regMovBtn').onclick = ()=>{
+  const t = el('movType').value; const v = Number(el('movValue').value)||0;
+  if(!caixa.aberto) return alert('Abra o caixa primeiro');
+  if(v<=0) return alert('Valor inválido');
+  movs.push({type:t,value:v,date:new Date().toLocaleString()});
+  if(t==='entrada') caixa.saldo += v; else caixa.saldo -= v;
+  caixa.saldo = Number(caixa.saldo.toFixed(2));
+  el('caixa-saldo').textContent = money(caixa.saldo); el('movValue').value='';
+  renderMovs();
+};
+function renderMovs(){ el('movList').innerHTML = movs.map(m=>`<div class="small">${m.date} — ${m.type} — R$ ${money(m.value)}</div>`).join(''); }
+
+/* ---------- Checkout / Finalizar venda ---------- */
+el('checkoutBtn').onclick = async ()=>{
+  if(!caixa.aberto) return alert('Abra o caixa antes de vender');
+  if(cart.length===0) return alert('Carrinho vazio');
+  const total = Number(el('cartTotal').textContent);
+  // 1) Processar pagamento (hook)
+  try{
+    const pay = await processPayment(cart, total); // substituir por integração real
+    // NOTE: processPayment agora REDIRECIONA para MercadoPago (init_point),
+    // então o fluxo abaixo só roda se processPayment retornar um objeto de sucesso (ex: em gateways que retornam status direto).
+    if(pay && pay.success){
+      // 2) Registrar venda local
+      const sale = { id: 'S' + Date.now(), items: JSON.parse(JSON.stringify(cart)), total, date: new Date().toLocaleString(), payment: pay };
+      sales.push(sale);
+      caixa.saldo += total; caixa.saldo = Number(caixa.saldo.toFixed(2));
+      el('caixa-saldo').textContent = money(caixa.saldo);
+      // 3) Emitir NFC-e / NF-e (hook) - idealmente via backend
+      try{
+        const nf = await emitNFCe(sale);
+        console.log('NF emitida', nf);
+        alert('Venda finalizada. NF: ' + (nf && nf.chave ? nf.chave : 'Emitida (ver console)'));
+      }catch(err){
+        console.warn('Erro emitindo nota', err);
+        alert('Venda finalizada, mas houve erro ao emitir NFC-e (ver console).');
+      }
+      // 4) limpar carrinho
+      cart = [];
+      renderCart(); renderProducts(); renderReports();
+    } else {
+      // Se processPayment redirecionou para MercadoPago, o fluxo normal segue lá.
+      // Se retornou um erro, exibir:
+      if(pay && pay.message) alert('Pagamento não autorizado: ' + pay.message);
+    }
+  }catch(e){ console.error(e); alert('Erro no pagamento: ' + e.message) }
+};
+
+el('cancelCartBtn').onclick = ()=>{
+  // devolver estoque
+  for(const c of cart){
+    const p = products.find(x=>x.id===c.productId);
+    p.stock[c.grade] += c.qty;
+  }
+  cart = []; renderCart(); renderProducts(); renderReports();
+};
+
+/* ---------- Placeholders: integrar com gateway / NF-e ---------- */
+
+/**
+ * processPayment(cart, total)
+ * -> Substitua por chamada ao seu backend que inicia o fluxo do gateway (criar session, checkout)
+ * Exemplo de fluxo recomendado:
+ *  1) Frontend envia pedido ao seu backend (items, total, vendedor)
+ *  2) Backend fala com gateway (PagSeguro / MercadoPago / Stripe / Pagar.me), retorna checkoutUrl / paymentIntent
+ *  3) Frontend redireciona ou abre modal do gateway / confirma pagamento via SDK
+ *
+ * Aqui substituí o mock por uma chamada real ao seu endpoint /api/checkout
+ */
+async function processPayment(cartItems, total) {
+  try {
+    const response = await fetch('/api/checkout', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ items: cartItems, total: total })
+    });
+    const data = await response.json();
+
+    // Se o backend retornar init_point (MercadoPago Checkout Pro), redireciona imediatamente
+    if (data.init_point) {
+      window.location.href = data.init_point;
+      // não retornamos objeto de sucesso porque o redirecionamento encerrará o fluxo aqui
+      return { redirected: true };
+    }
+
+    // Em gateways que retornam confirmação imediata, processa retorno padrão
+    return data;
+  } catch (error) {
+    console.error('Erro ao processar o pagamento:', error);
+    return { success: false, message: 'Erro ao processar o pagamento' };
+  }
+}
+
+// Função para emitir a nota fiscal (usa o backend)
+async function emitNFCe(sale) {
+  try {
+    const response = await fetch('/api/emit-nfce', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(sale)
+    });
+    const data = await response.json();
+    return data; // Retorna a resposta do backend
+  } catch (error) {
+    console.error('Erro ao emitir a NFC-e:', error);
+    return { success: false, message: 'Erro na emissão da nota' };
+  }
+}
+
+/* initialize */
+renderProducts(); renderCart(); renderReports();
+</script>
+</body>
+</html>
